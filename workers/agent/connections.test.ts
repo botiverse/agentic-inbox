@@ -7,6 +7,7 @@ import { resolve } from "node:path";
 // the way it was opened before connections were marked.
 const WORKER = `
 	import { EmailAgent } from "./workers/agent";
+	import { startAssistantOver } from "./workers/lib/mailboxRef";
 	export class Agent extends EmailAgent {
 		onConnect(connection, ctx) {
 			if (!new URL(ctx.request.url).searchParams.has("unmarked")) super.onConnect(connection);
@@ -20,10 +21,22 @@ const WORKER = `
 			}
 			return super.onRequest(request);
 		}
+		async say(text) {
+			await this.persistMessages([...this.messages, { id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text }] }]);
+		}
+		async archived() {
+			return [...this.ctx.storage.sql.exec("SELECT message FROM previous_cf_ai_chat_agent_messages")].length;
+		}
 	}
 	export default {
-		fetch(request, env) {
+		async fetch(request, env) {
 			const box = new URL(request.url).searchParams.get("box") + "@mail.build";
+			const stub = () => env.EMAIL_AGENT.get(env.EMAIL_AGENT.idFromName(box));
+			switch (new URL(request.url).pathname) {
+				case "/say": await stub().setName(box); await stub().say("hello"); return new Response("ok");
+				case "/archived": return new Response(String(await stub().archived()));
+				case "/start-over": await startAssistantOver(env, box); return new Response("ok");
+			}
 			const headers = new Headers(request.headers);
 			headers.set("x-partykit-room", box);
 			return env.EMAIL_AGENT.get(env.EMAIL_AGENT.idFromName(box)).fetch(new Request(request, { headers }));
@@ -67,9 +80,44 @@ async function connect(query: string) {
 		});
 	});
 	socket.accept();
-	return { outcome, call: () => socket.send(JSON.stringify({ type: "rpc", id: "1", method: "missing", args: [] })) };
+	return { socket, outcome, call: () => socket.send(JSON.stringify({ type: "rpc", id: "1", method: "missing", args: [] })) };
 }
 const wake = async (box: string) => (await mf.dispatchFetch(`https://test/wake?box=${box}`)).text();
+
+const ask = async (path: string, box: string) => (await mf.dispatchFetch(`https://test/${path}?box=${box}`)).text();
+const chat = async (box: string) => JSON.parse(await ask("get-messages", box)) as unknown[];
+
+describe("assistant start over", () => {
+	it("keeps earlier chat out of the new chat without deleting it", async () => {
+		await ask("say", "chat-box");
+		await ask("say", "chat-box");
+		expect(await chat("chat-box")).toHaveLength(2);
+		expect(await ask("start-over", "chat-box")).toBe("ok");
+		expect(await chat("chat-box")).toEqual([]);
+		expect(await ask("archived", "chat-box")).toBe("2");
+		await ask("say", "chat-box");
+		expect(await chat("chat-box")).toHaveLength(1);
+		expect(await ask("start-over", "chat-box")).toBe("ok");
+		expect(await ask("archived", "chat-box")).toBe("3");
+	});
+
+	it("ends open connections, which can write nothing back", async () => {
+		await ask("say", "open-box");
+		const { socket, outcome } = await connect("box=open-box");
+		expect(await ask("start-over", "open-box")).toBe("ok");
+		try {
+			socket.send(JSON.stringify({ type: "cf_agent_chat_messages", messages: [{ id: "old", role: "user", parts: [{ type: "text", text: "old" }] }] }));
+		} catch { /* already closed */ }
+		expect(await outcome).toMatch(/^closed/);
+		expect(await wake("open-box")).toBe("0");
+		expect(await chat("open-box")).toEqual([]);
+	});
+
+	it("works for an address that never had an assistant", async () => {
+		expect(await ask("start-over", "new-box")).toBe("ok");
+		expect(await chat("new-box")).toEqual([]);
+	});
+});
 
 describe("assistant connections", () => {
 	it("keeps a marked connection", async () => {

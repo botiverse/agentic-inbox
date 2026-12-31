@@ -53,3 +53,10 @@ export function mailboxStub(env: Pick<Env, "MAILBOX">, address: string) {
 export function emailAgentStub(env: Pick<Env, "EMAIL_AGENT">, address: string) {
 	return env.EMAIL_AGENT.get(env.EMAIL_AGENT.idFromName(mailboxOf(address)));
 }
+
+/** Give a new owner an assistant without earlier chat. Throws unless that is confirmed. */
+export async function startAssistantOver(env: Pick<Env, "EMAIL_AGENT">, address: string): Promise<void> {
+	// The restart fails this call by design, so the result is read back from a new stub.
+	await emailAgentStub(env, address).startOver().catch(() => {});
+	if (!(await emailAgentStub(env, address).isFresh())) throw new Error("assistant did not start over");
+}

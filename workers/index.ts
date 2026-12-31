@@ -23,7 +23,7 @@ import {
 } from "./lib/email-helpers";
 import { settingsWithNotify, publicInboxNotify, applySettingsUpdate } from "./lib/inboxNotify";
 import { stampExternalSenders } from "./lib/externalSender";
-import { mailboxOf, mailboxKey, mailboxExists, mailboxStub, emailAgentStub, readMailboxSettings, storageRowKey } from "./lib/mailboxRef";
+import { mailboxOf, mailboxKey, mailboxExists, mailboxStub, emailAgentStub, readMailboxSettings, startAssistantOver, storageRowKey } from "./lib/mailboxRef";
 import { runInboundNotify } from "./lib/agentEvents";
 import { SendEmailRequestSchema } from "./lib/schemas";
 import { parseDomains, isAddressAllowed } from "./lib/allowlist";
@@ -332,10 +332,8 @@ app.post("/api/v1/mailboxes", async (c) => {
 
 	// An address that already holds mail goes only to the account it is registered to.
 	const ownerStub = c.env.OWNER.get(c.env.OWNER.idFromName(owner));
-	if (
-		(await mailboxStub(c.env, email).countEmails()) > 0 &&
-		!(await ownerStub.list(owner)).some((held) => held.email === email)
-	) {
+	const registered = (await ownerStub.list(owner)).some((held) => held.email === email);
+	if (!registered && (await mailboxStub(c.env, email).countEmails()) > 0) {
 		return c.json({ error: "This address already holds mail and is not registered to your account. Pick another address.", code: "MAILBOX_TAKEN" }, 409);
 	}
 
@@ -367,6 +365,7 @@ app.post("/api/v1/mailboxes", async (c) => {
 	}
 
 	try {
+		if (!registered) await startAssistantOver(c.env, email);
 		await c.env.BUCKET.put(key, JSON.stringify(finalSettings));
 		const stub = mailboxStub(c.env, email);
 		await stub.getFolders();

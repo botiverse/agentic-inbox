@@ -10,11 +10,12 @@ const ME = "raft:server-a:agent:one";
 const OTHER_ACCOUNT = "raft:server-b:agent:two";
 
 /** Stored state shared by every caller. */
-function mail(state: { address?: string; owner?: string | null; emails?: number; registered?: Record<string, string[]> } = {}) {
+function mail(state: { address?: string; owner?: string | null; emails?: number; registered?: Record<string, string[]>; assistantStuck?: boolean } = {}) {
 	const address = state.address ?? ADDRESS;
 	const KEY = keyOf(address);
 	const bucket = new Map<string, string>();
 	const writes: string[] = [];
+	const steps: string[] = [];
 	if (state.owner !== undefined) bucket.set(KEY, JSON.stringify({ owner: state.owner ?? undefined, fromName: "Before" }));
 	const registry = new Map(Object.entries(state.registered ?? {}).map(([owner, held]) => [owner, new Set(held)]));
 	const held = (owner: string) => registry.get(owner) ?? registry.set(owner, new Set()).get(owner)!;
@@ -24,7 +25,7 @@ function mail(state: { address?: string; owner?: string | null; emails?: number;
 		BUCKET: {
 			get: async (key: string) => bucket.has(key) ? { json: async () => JSON.parse(bucket.get(key)!) } : null,
 			head: async (key: string) => bucket.has(key) ? {} : null,
-			put: async (key: string, value: string) => { writes.push(key); bucket.set(key, value); },
+			put: async (key: string, value: string) => { writes.push(key); steps.push("owner"); bucket.set(key, value); },
 			delete: async (key: string) => { bucket.delete(key); },
 		},
 		OWNER: {
@@ -34,6 +35,11 @@ function mail(state: { address?: string; owner?: string | null; emails?: number;
 				reserve: async (_: string, email: string) => { held(owner).add(email); return { ok: true, owned: held(owner).size }; },
 				release: async (_: string, email: string) => { held(owner).delete(email); return { owned: held(owner).size }; },
 			}),
+		},
+		EMAIL_AGENT: {
+			idFromName: (name: string) => name,
+			// The restart ends the call with an error, as in the Workers runtime.
+			get: () => ({ startOver: async () => { steps.push("assistant"); throw new Error("restarted"); }, isFresh: async () => !state.assistantStuck }),
 		},
 		MAILBOX: {
 			idFromName: (name: string) => name,
@@ -55,6 +61,7 @@ function mail(state: { address?: string; owner?: string | null; emails?: number;
 	return {
 		stored: () => bucket.get(KEY),
 		writes,
+		steps,
 		held,
 		claim: (owner: string, email = address, handle?: string) => request(owner, "/api/v1/mailboxes", "POST", { email, name: "Claim" }, handle),
 		open: (owner: string) => request(owner, `/api/v1/mailboxes/${address}`, "GET"),
@@ -105,6 +112,22 @@ describe("mailbox claim ownership check", () => {
 		const m = mail({ owner: null, emails: 3, registered: { [ME]: [ADDRESS] } });
 		expect((await m.claim(ME)).status).toBe(200);
 		expect(JSON.parse(m.stored()!).owner).toBe(ME);
+	});
+
+	it("starts the assistant over before a new owner is stored, and only then", async () => {
+		const fresh = mail({ owner: null });
+		expect((await fresh.claim(ME)).status).toBe(200);
+		expect(fresh.steps).toEqual(["assistant", "owner"]);
+		const mine = mail({ owner: ME, registered: { [ME]: [ADDRESS] } });
+		expect((await mine.claim(ME)).status).toBe(200);
+		expect(mine.steps).not.toContain("assistant");
+	});
+
+	it("fails the claim and frees the slot when the assistant did not start over", async () => {
+		const m = mail({ owner: null, assistantStuck: true });
+		expect((await m.claim(ME)).status).toBe(500);
+		expect(m.writes).toEqual([]);
+		expect(m.held(ME).size).toBe(0);
 	});
 
 	it("still creates a new address and adopts an empty ownerless one", async () => {
