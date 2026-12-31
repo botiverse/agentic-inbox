@@ -46,10 +46,15 @@ export function deliveryMailbox(address: string): string {
 	return `${local.slice(0, plus)}@${address.slice(at + 1)}`;
 }
 
+/** The mailbox an address belongs to: trimmed, lower-cased, `+tag` removed. */
+export function mailboxOf(address: string): string {
+	return deliveryMailbox((address || "").trim().toLowerCase());
+}
+
 /** Whether two addresses reach the same mailbox, ignoring case and any `+tag`. */
 export function sameMailbox(a: string, b: string): boolean {
 	if (!a || !b) return false;
-	return deliveryMailbox(a.trim().toLowerCase()) === deliveryMailbox(b.trim().toLowerCase());
+	return mailboxOf(a) === mailboxOf(b);
 }
 
 /**
