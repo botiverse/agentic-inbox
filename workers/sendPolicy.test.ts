@@ -162,8 +162,9 @@ describe("new mailbox local-part length", () => {
       DOMAINS: "mail.build", EMAIL_ADDRESSES: [],
       BUCKET: { get: async () => existingOwned ? { json: async () => ({ owner, fromName: "Existing" }) } : null,
         put: async (key: string) => { writes.push(key); } },
-      OWNER: { idFromName: (s: string) => s, get: () => ({ reserve: async () => ({ ok: true, owned: 1 }), release: async () => ({ owned: 0 }) }) },
+      OWNER: { idFromName: (s: string) => s, get: () => ({ list: async () => [], reserve: async () => ({ ok: true, owned: 1 }), release: async () => ({ owned: 0 }) }) },
       MAILBOX: { idFromName: (s: string) => s, get: () => ({ getFolders: async () => [], countEmails: async () => 0 }) },
+      EMAIL_AGENT: { idFromName: (s: string) => s, get: () => ({ startOver: async () => {}, isFresh: async () => true }) },
     };
     return { writes, claim: (local: string) => api.request("/api/v1/mailboxes", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: `${local}@mail.build`, name: "Claim" }),

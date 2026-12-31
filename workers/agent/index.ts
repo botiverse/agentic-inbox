@@ -302,6 +302,33 @@ export class EmailAgent extends AIChatAgent<any> {
 		return true;
 	}
 
+	/**
+	 * Start the assistant over for a new owner. Earlier chat rows move to
+	 * `previous_*` tables (kept, never served). The object then restarts, which
+	 * ends open connections and running turns; the caller sees the RPC fail.
+	 */
+	async startOver(): Promise<void> {
+		const { sql } = this.ctx.storage;
+		this.ctx.storage.transactionSync(() => {
+			const tables = [...sql.exec<{ name: string }>(
+				"SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'cf_ai_chat_%'",
+			)];
+			for (const { name } of tables) {
+				sql.exec(`CREATE TABLE IF NOT EXISTS "previous_${name}" AS SELECT *, '' AS moved_at FROM "${name}" WHERE 0`);
+				sql.exec(`INSERT INTO "previous_${name}" SELECT *, ? FROM "${name}"`, new Date().toISOString());
+				sql.exec(`DELETE FROM "${name}"`);
+			}
+		});
+		await this.ctx.storage.sync();
+		this.ctx.abort("assistant started over");
+	}
+
+	/** No chat and no open connection; confirms `startOver` after the restart. */
+	async isFresh(): Promise<boolean> {
+		const chat = [...this.ctx.storage.sql.exec("SELECT 1 FROM cf_ai_chat_agent_messages LIMIT 1")];
+		return chat.length === 0 && this.ctx.getWebSockets().length === 0;
+	}
+
 	async onChatMessage(onFinish: any) {
 		const env = this.env as Env;
 		const mailboxId = this.name;
