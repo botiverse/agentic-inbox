@@ -314,7 +314,7 @@ export default function HomeRoute() {
 						<strong className="text-kumo-default">
 							{mailboxToDelete?.email}
 						</strong>
-						? {ui.cannotUndo}
+						? {ui.mailKept}
 					</Dialog.Description>
 					<div className="flex justify-end gap-2">
 						<Dialog.Close
