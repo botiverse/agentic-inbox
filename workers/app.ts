@@ -33,6 +33,7 @@ import {
 	isBrowserCallbackFlow,
 	GENERIC_LOGIN_FAILURE,
 } from "./lib/raftAuth";
+import { agentAccess } from "./lib/agentAccess";
 import { isAuthExemptPath } from "./lib/authExempt";
 import { withRaftHostAutoSignIn, RAFT_LOGIN_PATH } from "./lib/raftHostSignIn";
 import { routingFromPrincipal } from "./lib/inboxNotify";
@@ -287,7 +288,11 @@ app.route("/", apiApp);
 
 // Agent WebSocket routing - must be before React Router catch-all
 app.all("/agents/*", async (c) => {
-	const response = await routeAgentRequest(c.req.raw, c.env);
+	// Local development has no session, like the API routes.
+	const access = import.meta.env.DEV
+		? undefined
+		: agentAccess(c.env, { owner: c.get("authOwner"), scope: c.get("authScope") });
+	const response = await routeAgentRequest(c.req.raw, c.env, access);
 	if (response) return response;
 	return c.text("Agent not found", 404);
 });
