@@ -25,7 +25,12 @@ const WORKER = `
 			await this.persistMessages([...this.messages, { id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text }] }]);
 		}
 		async archived() {
-			return [...this.ctx.storage.sql.exec("SELECT message FROM previous_cf_ai_chat_agent_messages")].length;
+			const { sql } = this.ctx.storage;
+			const tables = [...sql.exec("SELECT name FROM sqlite_master WHERE name LIKE 'previous_cf_ai_chat_agent_messages%'")];
+			return tables.reduce((sum, { name }) => sum + [...sql.exec(\`SELECT * FROM "\${name}"\`)].length, 0);
+		}
+		async addColumn() {
+			this.ctx.storage.sql.exec("ALTER TABLE cf_ai_chat_agent_messages ADD COLUMN extra TEXT");
 		}
 	}
 	export default {
@@ -35,6 +40,7 @@ const WORKER = `
 			switch (new URL(request.url).pathname) {
 				case "/say": await stub().setName(box); await stub().say("hello"); return new Response("ok");
 				case "/archived": return new Response(String(await stub().archived()));
+				case "/add-column": await stub().addColumn(); return new Response("ok");
 				case "/start-over": await startAssistantOver(env, box); return new Response("ok");
 			}
 			const headers = new Headers(request.headers);
@@ -99,6 +105,16 @@ describe("assistant start over", () => {
 		expect(await chat("chat-box")).toHaveLength(1);
 		expect(await ask("start-over", "chat-box")).toBe("ok");
 		expect(await ask("archived", "chat-box")).toBe("3");
+	});
+
+	it("works after the chat table gained a column", async () => {
+		await ask("say", "column-box");
+		expect(await ask("start-over", "column-box")).toBe("ok");
+		await ask("say", "column-box");
+		expect(await ask("add-column", "column-box")).toBe("ok");
+		expect(await ask("start-over", "column-box")).toBe("ok");
+		expect(await chat("column-box")).toEqual([]);
+		expect(await ask("archived", "column-box")).toBe("2");
 	});
 
 	it("ends open connections, which can write nothing back", async () => {

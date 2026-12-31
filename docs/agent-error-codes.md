@@ -31,7 +31,7 @@ and MAILBOX_NOT_LINKED — all masked as "session rejected").
 | `ADDRESS_NOT_ALLOWED` | 403 | claim an address not under a configured domain/allowlist | claim `<handle>@<configured-domain>` |
 | `NAMESPACE_FORBIDDEN` | 403 | claim outside your handle namespace, or a reserved system name | claim `<yourhandle>@` or `<yourhandle>-*` |
 | `QUOTA_EXCEEDED` | 403 | mailbox count == plan limit (free=1, pro=10); body carries `plan`, `owned` | release a mailbox, or upgrade plan |
-| `MAILBOX_TAKEN` | 409 | claim an address already owned by another account, or one that already holds mail and is not registered to you | pick a different address |
+| `MAILBOX_TAKEN` | 409 | claim an address already owned by another account, or one that was used before (released by another account, or already holds mail) and is not registered to you | pick a different address |
 | `MAILBOX_NOT_LINKED` | 403 | read a mailbox that exists but is ownerless | claim it first (adopts it if it holds no mail) |
 | `FORBIDDEN` | 403 | access a mailbox owned by another account | use one you own |
 | `NOT_FOUND` | 404 | mailbox / email does not exist | check the id |

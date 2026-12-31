@@ -303,21 +303,20 @@ export class EmailAgent extends AIChatAgent<any> {
 	}
 
 	/**
-	 * Start the assistant over for a new owner. Earlier chat rows move to
-	 * `previous_*` tables (kept, never served). The object then restarts, which
-	 * ends open connections and running turns; the caller sees the RPC fail.
+	 * Start the assistant over for a new owner. The chat tables are renamed to
+	 * `previous_*` (kept, never served) and the object restarts, which creates
+	 * empty ones and ends open connections and running turns; the caller sees
+	 * the RPC fail.
 	 */
 	async startOver(): Promise<void> {
 		const { sql } = this.ctx.storage;
+		const chat = (type: "table" | "index") => [...sql.exec<{ name: string }>(
+			"SELECT name FROM sqlite_master WHERE type = ? AND tbl_name LIKE 'cf_ai_chat_%' AND sql IS NOT NULL", type,
+		)];
 		this.ctx.storage.transactionSync(() => {
-			const tables = [...sql.exec<{ name: string }>(
-				"SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'cf_ai_chat_%'",
-			)];
-			for (const { name } of tables) {
-				sql.exec(`CREATE TABLE IF NOT EXISTS "previous_${name}" AS SELECT *, '' AS moved_at FROM "${name}" WHERE 0`);
-				sql.exec(`INSERT INTO "previous_${name}" SELECT *, ? FROM "${name}"`, new Date().toISOString());
-				sql.exec(`DELETE FROM "${name}"`);
-			}
+			// An index keeps its name when its table is renamed, so the new table would go without.
+			for (const { name } of chat("index")) sql.exec(`DROP INDEX "${name}"`);
+			for (const { name } of chat("table")) sql.exec(`ALTER TABLE "${name}" RENAME TO "previous_${name}_${Date.now()}"`);
 		});
 		await this.ctx.storage.sync();
 		this.ctx.abort("assistant started over");

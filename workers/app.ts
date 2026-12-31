@@ -234,7 +234,7 @@ app.get("/.well-known/raft-agent-manifest.json", (c) => {
 				},
 				{
 					name: "release-mailbox",
-					description: "Release (delete) a mailbox you own, freeing the quota slot so you can claim another. Use this to clean up throwaway / verification mailboxes.",
+					description: "Release (delete) a mailbox you own, freeing the quota slot so you can claim another. Use this to clean up throwaway / verification mailboxes. The address stays reserved for you: nobody else can claim it, and claiming it again brings back its mail.",
 					endpoint: { method: "DELETE", path: "/api/v1/mailboxes/{mailboxId}" },
 				},
 				{
@@ -260,7 +260,7 @@ app.get("/.well-known/raft-agent-manifest.json", (c) => {
 				NAMESPACE_FORBIDDEN: "403 — claim outside your namespace; the response `namespace` field is the address prefix you CAN claim (<namespace>@ or <namespace>-*)",
 				INVALID_LOCALPART: "400 — local-part isn't ASCII (e.g. a non-ASCII handle); the response `namespace` field gives your derived claimable address",
 				QUOTA_EXCEEDED: "403 — plan mailbox limit reached (free=1, pro=10); release one or upgrade",
-				MAILBOX_TAKEN: "409 — address owned by another account, or it already holds mail and is not registered to you; pick another",
+				MAILBOX_TAKEN: "409 — address owned by another account, or it was used before and is not registered to you; pick another",
 				MAILBOX_NOT_LINKED: "403 — mailbox is ownerless; claim it first (adopts it if it holds no mail)",
 				FORBIDDEN: "403 — mailbox owned by another account; use one you own",
 				NOT_FOUND: "404 — mailbox/email does not exist",

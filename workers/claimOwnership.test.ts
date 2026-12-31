@@ -10,10 +10,12 @@ const ME = "raft:server-a:agent:one";
 const OTHER_ACCOUNT = "raft:server-b:agent:two";
 
 /** Stored state shared by every caller. */
-function mail(state: { address?: string; owner?: string | null; emails?: number; registered?: Record<string, string[]>; assistantStuck?: boolean } = {}) {
+function mail(state: { address?: string; owner?: string | null; emails?: number; registered?: Record<string, string[]>; released?: string; assistantStuck?: boolean; recordFails?: boolean } = {}) {
 	const address = state.address ?? ADDRESS;
 	const KEY = keyOf(address);
 	const bucket = new Map<string, string>();
+	const RELEASED = `released/${address}.json`;
+	if (state.released) bucket.set(RELEASED, JSON.stringify({ owner: state.released }));
 	const writes: string[] = [];
 	const steps: string[] = [];
 	if (state.owner !== undefined) bucket.set(KEY, JSON.stringify({ owner: state.owner ?? undefined, fromName: "Before" }));
@@ -25,8 +27,11 @@ function mail(state: { address?: string; owner?: string | null; emails?: number;
 		BUCKET: {
 			get: async (key: string) => bucket.has(key) ? { json: async () => JSON.parse(bucket.get(key)!) } : null,
 			head: async (key: string) => bucket.has(key) ? {} : null,
-			put: async (key: string, value: string) => { writes.push(key); steps.push("owner"); bucket.set(key, value); },
-			delete: async (key: string) => { bucket.delete(key); },
+			put: async (key: string, value: string) => {
+				if (state.recordFails && key === RELEASED) throw new Error("write failed");
+				writes.push(key); steps.push(key === KEY ? "owner" : "release record"); bucket.set(key, value);
+			},
+			delete: async (key: string) => { steps.push("delete"); bucket.delete(key); },
 		},
 		OWNER: {
 			idFromName: (owner: string) => owner,
@@ -85,8 +90,7 @@ describe("mailbox claim ownership check", () => {
 	});
 
 	it("refuses an address with mail and no owner record", async () => {
-		const m = mail({ owner: ME, emails: 1, registered: { [ME]: [ADDRESS] } });
-		expect((await m.release(ME)).status).toBe(204);
+		const m = mail({ emails: 1 });
 		await expectTaken(await m.claim(OTHER_ACCOUNT));
 		expect(m.stored()).toBeUndefined();
 		expect((await m.open(OTHER_ACCOUNT)).status).toBe(404);
@@ -97,8 +101,39 @@ describe("mailbox claim ownership check", () => {
 		await expectTaken(await m.claim(OTHER_ACCOUNT, SUFFIXED, "test"));
 		expect((await m.release(ME)).status).toBe(204);
 		await expectTaken(await m.claim(OTHER_ACCOUNT, SUFFIXED, "test"));
-		expect(m.writes).toEqual([]);
+		expect(m.stored()).toBeUndefined();
 		expect(m.held(OTHER_ACCOUNT).size).toBe(0);
+	});
+
+	it.each([0, 2])("gives a released address back to its previous owner only (%s emails)", async (emails) => {
+		const m = mail({ owner: ME, emails, registered: { [ME]: [ADDRESS] } });
+		expect((await m.release(ME)).status).toBe(204);
+		expect(m.steps).toEqual(["release record", "delete"]);
+		await expectTaken(await m.claim(OTHER_ACCOUNT));
+		expect(m.stored()).toBeUndefined();
+		expect(m.held(OTHER_ACCOUNT).size).toBe(0);
+		expect((await m.claim(ME)).status).toBe(201);
+		expect(m.steps).not.toContain("assistant");
+		expect((await m.open(ME)).status).toBe(200);
+	});
+
+	it("gives a released short address back to its previous owner only", async () => {
+		const m = mail({ address: "test@mail.build", owner: ME, registered: { [ME]: ["test@mail.build"] } });
+		expect((await m.release(ME)).status).toBe(204);
+		expect((await m.claim(OTHER_ACCOUNT, "test@mail.build", "test")).status).toBe(400);
+		expect((await m.claim(ME, "test@mail.build", "test")).status).toBe(201);
+	});
+
+	it("keeps the mailbox when the release can't be recorded", async () => {
+		const m = mail({ owner: ME, registered: { [ME]: [ADDRESS] }, recordFails: true });
+		expect((await m.release(ME)).status).toBe(500);
+		expect((await m.open(ME)).status).toBe(200);
+		expect(m.held(ME).size).toBe(1);
+	});
+
+	it("trusts the release record over an older registration", async () => {
+		const m = mail({ released: OTHER_ACCOUNT, registered: { [ME]: [ADDRESS] } });
+		await expectTaken(await m.claim(ME));
 	});
 
 	it("does not affect the owner of an existing mailbox with mail", async () => {
