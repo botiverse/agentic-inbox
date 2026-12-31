@@ -294,7 +294,7 @@ app.post("/api/v1/mailboxes", async (c) => {
 
 	// Existence check runs BEFORE the quota gate: re-claiming a mailbox you
 	// already own is idempotent (never blocked by quota), a taken address is
-	// rejected cleanly, and an ownerless mailbox is adopted rather than 409'd.
+	// rejected cleanly, and an empty ownerless mailbox is adopted rather than 409'd.
 	const key = mailboxKey(email);
 	const existingObj = await c.env.BUCKET.get(key);
 	let existingSettings: (Record<string, unknown> & { owner?: string; fromName?: string; inboxNotify?: unknown }) | null = null;
@@ -330,6 +330,15 @@ app.post("/api/v1/mailboxes", async (c) => {
 		}, 400);
 	}
 
+	// An address that already holds mail goes only to the account it is registered to.
+	const ownerStub = c.env.OWNER.get(c.env.OWNER.idFromName(owner));
+	if (
+		(await mailboxStub(c.env, email).countEmails()) > 0 &&
+		!(await ownerStub.list(owner)).some((held) => held.email === email)
+	) {
+		return c.json({ error: "This address already holds mail and is not registered to your account. Pick another address.", code: "MAILBOX_TAKEN" }, 409);
+	}
+
 	const adopting = existingSettings !== null;
 	const defaultSettings = { fromName: name, forwarding: { enabled: false, email: "" }, signature: { enabled: false, text: "" }, autoReply: { enabled: false, subject: "", message: "" } };
 	// Adoption preserves the existing mailbox settings (and its stored mail);
@@ -352,7 +361,6 @@ app.post("/api/v1/mailboxes", async (c) => {
 	const limit = isAdmin
 		? Number.MAX_SAFE_INTEGER
 		: await mailboxQuotaLimit(c.env.FLAGS, plan, serverIdFromOwner(owner));
-	const ownerStub = c.env.OWNER.get(c.env.OWNER.idFromName(owner));
 	const reservation = await ownerStub.reserve(owner, email, displayName, limit);
 	if (!reservation.ok) {
 		return c.json({ error: `Mailbox quota reached for plan '${plan}'`, code: "QUOTA_EXCEEDED", plan, owned: reservation.owned }, 403);

@@ -1,0 +1,114 @@
+import { Hono } from "hono";
+import { describe, expect, it } from "vitest";
+import { app as routes } from "./index";
+import type { MailboxContext } from "./lib/mailbox";
+
+const ADDRESS = "colleague@mail.build";
+const SUFFIXED = "test-agent@mail.build";
+const keyOf = (address: string) => `mailboxes/${address}.json`;
+const ME = "raft:server-a:agent:one";
+const OTHER_ACCOUNT = "raft:server-b:agent:two";
+
+/** Stored state shared by every caller. */
+function mail(state: { address?: string; owner?: string | null; emails?: number; registered?: Record<string, string[]> } = {}) {
+	const address = state.address ?? ADDRESS;
+	const KEY = keyOf(address);
+	const bucket = new Map<string, string>();
+	const writes: string[] = [];
+	if (state.owner !== undefined) bucket.set(KEY, JSON.stringify({ owner: state.owner ?? undefined, fromName: "Before" }));
+	const registry = new Map(Object.entries(state.registered ?? {}).map(([owner, held]) => [owner, new Set(held)]));
+	const held = (owner: string) => registry.get(owner) ?? registry.set(owner, new Set()).get(owner)!;
+	const env = {
+		DOMAINS: "mail.build",
+		EMAIL_ADDRESSES: [],
+		BUCKET: {
+			get: async (key: string) => bucket.has(key) ? { json: async () => JSON.parse(bucket.get(key)!) } : null,
+			head: async (key: string) => bucket.has(key) ? {} : null,
+			put: async (key: string, value: string) => { writes.push(key); bucket.set(key, value); },
+			delete: async (key: string) => { bucket.delete(key); },
+		},
+		OWNER: {
+			idFromName: (owner: string) => owner,
+			get: (owner: string) => ({
+				list: async () => [...held(owner)].map((email) => ({ email, name: email })),
+				reserve: async (_: string, email: string) => { held(owner).add(email); return { ok: true, owned: held(owner).size }; },
+				release: async (_: string, email: string) => { held(owner).delete(email); return { owned: held(owner).size }; },
+			}),
+		},
+		MAILBOX: {
+			idFromName: (name: string) => name,
+			get: (name: string) => ({ getFolders: async () => [], countEmails: async () => name === address ? state.emails ?? 0 : 0 }),
+		},
+	};
+	const request = (owner: string, path: string, method: string, body?: unknown, handle = "colleague") => {
+		const api = new Hono<MailboxContext>();
+		api.use("*", async (c, next) => {
+			c.set("authOwner", owner);
+			c.set("authScope", "account");
+			c.set("authHandle", handle);
+			c.set("authPlan", "pro");
+			await next();
+		});
+		api.route("/", routes);
+		return api.request(path, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }, env as never);
+	};
+	return {
+		stored: () => bucket.get(KEY),
+		writes,
+		held,
+		claim: (owner: string, email = address, handle?: string) => request(owner, "/api/v1/mailboxes", "POST", { email, name: "Claim" }, handle),
+		open: (owner: string) => request(owner, `/api/v1/mailboxes/${address}`, "GET"),
+		release: (owner: string) => request(owner, `/api/v1/mailboxes/${address}`, "DELETE"),
+	};
+}
+
+async function expectTaken(response: Response) {
+	expect(response.status).toBe(409);
+	expect(((await response.json()) as { code: string }).code).toBe("MAILBOX_TAKEN");
+}
+
+describe("mailbox claim ownership check", () => {
+	it.each([ADDRESS, ADDRESS.toUpperCase()])("refuses a mailbox with mail and no owner (%s)", async (email) => {
+		const m = mail({ owner: null, emails: 3 });
+		const before = m.stored();
+		await expectTaken(await m.claim(OTHER_ACCOUNT, email));
+		expect(m.stored()).toBe(before);
+		expect(m.writes).toEqual([]);
+		expect(m.held(OTHER_ACCOUNT).size).toBe(0);
+	});
+
+	it("refuses an address with mail and no owner record", async () => {
+		const m = mail({ owner: ME, emails: 1, registered: { [ME]: [ADDRESS] } });
+		expect((await m.release(ME)).status).toBe(204);
+		await expectTaken(await m.claim(OTHER_ACCOUNT));
+		expect(m.stored()).toBeUndefined();
+		expect((await m.open(OTHER_ACCOUNT)).status).toBe(404);
+	});
+
+	it("refuses a suffixed address with mail to an account whose handle is its prefix", async () => {
+		const m = mail({ address: SUFFIXED, owner: ME, emails: 2, registered: { [ME]: [SUFFIXED] } });
+		await expectTaken(await m.claim(OTHER_ACCOUNT, SUFFIXED, "test"));
+		expect((await m.release(ME)).status).toBe(204);
+		await expectTaken(await m.claim(OTHER_ACCOUNT, SUFFIXED, "test"));
+		expect(m.writes).toEqual([]);
+		expect(m.held(OTHER_ACCOUNT).size).toBe(0);
+	});
+
+	it("does not affect the owner of an existing mailbox with mail", async () => {
+		const m = mail({ owner: ME, emails: 3, registered: { [ME]: [ADDRESS] } });
+		expect((await m.claim(ME)).status).toBe(200);
+		expect((await m.open(ME)).status).toBe(200);
+		await expectTaken(await m.claim(OTHER_ACCOUNT));
+	});
+
+	it("lets the registered account claim its mailbox when the owner stamp is missing", async () => {
+		const m = mail({ owner: null, emails: 3, registered: { [ME]: [ADDRESS] } });
+		expect((await m.claim(ME)).status).toBe(200);
+		expect(JSON.parse(m.stored()!).owner).toBe(ME);
+	});
+
+	it("still creates a new address and adopts an empty ownerless one", async () => {
+		expect((await mail().claim(ME)).status).toBe(201);
+		expect((await mail({ owner: null }).claim(ME)).status).toBe(200);
+	});
+});

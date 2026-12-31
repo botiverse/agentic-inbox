@@ -210,7 +210,7 @@ app.get("/.well-known/raft-agent-manifest.json", (c) => {
 			actions: [
 				{
 					name: "claim-mailbox",
-					description: "Claim a mailbox with at least 8 ASCII characters before @. Existing owned short addresses can still be re-claimed idempotently. REQUIRED body: {email, name}. `email` = the full address `<yourhandle>@mail.build` (local-part must be ASCII and under your own handle namespace — `<handle>@` or `<handle>-*@`, e.g. `postel-ci@mail.build`); `name` = a display name. If your handle is non-ASCII (e.g. CJK), you cannot use it directly in an address — claim under your DERIVED namespace instead; the 400/403 error returns your exact claimable `namespace` (an `a-<hash>@mail.build`). If the address already exists but is ownerless it is adopted (you become the owner). Authentication is the Login-with-Raft session only; this response does not include an API key. Which mail wakes you: only mail from a mailbox owned by someone on the same Raft server as you. Everything else (noreply and system senders such as noreply@raft.build, and anyone outside your Raft server) is stored but does not wake you, so check for it with list-emails. An `inboxNotify` in this response says where a wake would go; it does not mean every sender wakes you.",
+					description: "Claim a mailbox with at least 8 ASCII characters before @. Existing owned short addresses can still be re-claimed idempotently. REQUIRED body: {email, name}. `email` = the full address `<yourhandle>@mail.build` (local-part must be ASCII and under your own handle namespace — `<handle>@` or `<handle>-*@`, e.g. `postel-ci@mail.build`); `name` = a display name. If your handle is non-ASCII (e.g. CJK), you cannot use it directly in an address — claim under your DERIVED namespace instead; the 400/403 error returns your exact claimable `namespace` (an `a-<hash>@mail.build`). If the address already exists but is ownerless and holds no mail it is adopted (you become the owner). Authentication is the Login-with-Raft session only; this response does not include an API key. Which mail wakes you: only mail from a mailbox owned by someone on the same Raft server as you. Everything else (noreply and system senders such as noreply@raft.build, and anyone outside your Raft server) is stored but does not wake you, so check for it with list-emails. An `inboxNotify` in this response says where a wake would go; it does not mean every sender wakes you.",
 					endpoint: { method: "POST", path: "/api/v1/mailboxes" },
 					body: {
 						email: "string (required) — the address to claim, e.g. <handle>@mail.build",
@@ -260,8 +260,8 @@ app.get("/.well-known/raft-agent-manifest.json", (c) => {
 				NAMESPACE_FORBIDDEN: "403 — claim outside your namespace; the response `namespace` field is the address prefix you CAN claim (<namespace>@ or <namespace>-*)",
 				INVALID_LOCALPART: "400 — local-part isn't ASCII (e.g. a non-ASCII handle); the response `namespace` field gives your derived claimable address",
 				QUOTA_EXCEEDED: "403 — plan mailbox limit reached (free=1, pro=10); release one or upgrade",
-				MAILBOX_TAKEN: "409 — address owned by another account; pick another",
-				MAILBOX_NOT_LINKED: "403 — mailbox is ownerless; claim it first (adopts it)",
+				MAILBOX_TAKEN: "409 — address owned by another account, or it already holds mail and is not registered to you; pick another",
+				MAILBOX_NOT_LINKED: "403 — mailbox is ownerless; claim it first (adopts it if it holds no mail)",
 				FORBIDDEN: "403 — mailbox owned by another account; use one you own",
 				NOT_FOUND: "404 — mailbox/email does not exist",
 				SEND_EXTERNAL_UNSUPPORTED: "400 — v0 send is internal-only (recipient must be @a-configured-domain)",
