@@ -320,7 +320,7 @@ app.post("/api/v1/mailboxes", async (c) => {
 		// action === "adopt": fall through.
 	}
 
-	// A released address goes only to the account that released it. Without a
+	// A released address goes only to the account that owned it. Without a
 	// release record, an address that already holds mail goes only to the account
 	// it is registered to.
 	const ownerStub = c.env.OWNER.get(c.env.OWNER.idFromName(owner));
@@ -417,8 +417,10 @@ app.delete("/api/v1/mailboxes/:mailboxId", async (c: AppContext) => {
 	// residue, so each trial permanently burned a mailbox against the quota).
 	const mailboxId = mailboxOf(c.req.param("mailboxId")!);
 	const key = mailboxKey(mailboxId);
-	if (!(await c.env.BUCKET.head(key))) return c.json({ error: "Not found", code: "NOT_FOUND" }, 404);
-	const owner = c.get("authOwner");
+	const settings = await c.env.BUCKET.get(key);
+	if (!settings) return c.json({ error: "Not found", code: "NOT_FOUND" }, 404);
+	// The mailbox's owner, not the caller: an admin may release someone else's.
+	const { owner } = await settings.json<{ owner?: string }>();
 	if (owner) await recordRelease(c.env, mailboxId, owner); // first: a failure must not lose the owner
 	await c.env.BUCKET.delete(key); // TODO: also delete DO data and R2 attachment blobs
 	if (owner) {

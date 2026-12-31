@@ -63,12 +63,12 @@ export async function startAssistantOver(env: Pick<Env, "EMAIL_AGENT">, address:
 
 const releasedKey = (address: string) => `released/${mailboxOf(address)}.json`;
 
-/** Record who released an address. Its mail and assistant chat stay stored, so only they can claim it again. */
+/** Record who owned an address when it was released. Its mail and assistant chat stay stored, so only they can claim it again. */
 export async function recordRelease(env: Pick<Env, "BUCKET">, address: string, owner: string): Promise<void> {
 	await env.BUCKET.put(releasedKey(address), JSON.stringify({ owner }));
 }
 
-/** The account that last released this address, or null. A record that can't be read throws. */
+/** The account that owned this address when it was last released, or null. A record that can't be read throws. */
 export async function releasedBy(env: Pick<Env, "BUCKET">, address: string): Promise<string | null> {
 	const record = await env.BUCKET.get(releasedKey(address));
 	return record ? (await record.json<{ owner: string }>()).owner : null;
