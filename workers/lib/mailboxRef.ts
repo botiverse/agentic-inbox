@@ -14,13 +14,10 @@
  * Route every address→storage/DO lookup through here so normalization is
  * structural rather than remembered.
  */
-import { deliveryMailbox } from "../../shared/addresses";
+import { mailboxOf } from "../../shared/addresses";
 import type { Env } from "../types";
 
-/** The mailbox an address belongs to: lower-cased, `+tag` removed. */
-export function mailboxOf(address: string): string {
-	return deliveryMailbox((address || "").trim().toLowerCase());
-}
+export { mailboxOf };
 
 /** Billing identity of one stored row. The mailbox matches storage addressing; the row id stays as it is. */
 export function storageRowKey(mailbox: string, rowId: string): string {

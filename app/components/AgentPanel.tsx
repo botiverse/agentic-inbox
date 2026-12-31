@@ -20,6 +20,7 @@ import {
 } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router";
+import { mailboxOf } from "shared/addresses";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useUIStore } from "~/hooks/useUIStore";
@@ -566,7 +567,8 @@ export default function AgentPanel() {
 
 	return (
 		<AgentChatConnected
-			mailboxId={mailboxId ?? "default"}
+			// The URL may carry upper case or a `+tag`; the assistant is named after the mailbox itself.
+			mailboxId={mailboxOf(mailboxId ?? "default")}
 			useAgent={hooks.useAgent}
 			useAgentChat={hooks.useAgentChat}
 		/>
