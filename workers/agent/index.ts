@@ -3,6 +3,7 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { AIChatAgent } from "@cloudflare/ai-chat";
+import type { Connection } from "agents";
 import { mailboxKey, storageRowKey } from "../lib/mailboxRef";
 import {
 	streamText,
@@ -275,6 +276,32 @@ function createEmailTools(env: Env, mailboxId: string) {
 // SEND_EMAIL binding shape and the AIChatAgent constraint.  The actual env
 // is fully typed inside the tools via the closure.
 export class EmailAgent extends AIChatAgent<any> {
+	// Ownership is checked when a connection opens (lib/agentAccess.ts), and a
+	// hibernating object keeps its connections across deploys. A connection opened
+	// before that check carries no mark: close it, and the client reconnects.
+	constructor(ctx: DurableObjectState, env: Env) {
+		super(ctx, env);
+		// AIChatAgent assigns onMessage in its constructor, so an override would run after it.
+		const handleMessage = this.onMessage;
+		this.onMessage = async (connection, message) =>
+			this.closeUnchecked(connection) ? undefined : handleMessage(connection, message);
+	}
+
+	/** Runs on every wake, before any message or broadcast. */
+	async onStart() {
+		for (const connection of this.getConnections()) this.closeUnchecked(connection);
+	}
+
+	onConnect(connection: Connection) {
+		connection.setState({ ownerChecked: true });
+	}
+
+	private closeUnchecked(connection: Connection): boolean {
+		if ((connection.state as { ownerChecked?: boolean } | null)?.ownerChecked) return false;
+		connection.close(1012, "Reconnect");
+		return true;
+	}
+
 	async onChatMessage(onFinish: any) {
 		const env = this.env as Env;
 		const mailboxId = this.name;
