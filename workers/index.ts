@@ -23,7 +23,7 @@ import {
 } from "./lib/email-helpers";
 import { settingsWithNotify, publicInboxNotify, applySettingsUpdate } from "./lib/inboxNotify";
 import { stampExternalSenders } from "./lib/externalSender";
-import { mailboxOf, mailboxKey, mailboxExists, mailboxStub, emailAgentStub, readMailboxSettings, startAssistantOver, storageRowKey } from "./lib/mailboxRef";
+import { mailboxOf, mailboxKey, mailboxExists, mailboxStub, emailAgentStub, readMailboxSettings, recordRelease, releasedBy, startAssistantOver, storageRowKey } from "./lib/mailboxRef";
 import { runInboundNotify } from "./lib/agentEvents";
 import { SendEmailRequestSchema } from "./lib/schemas";
 import { parseDomains, isAddressAllowed } from "./lib/allowlist";
@@ -320,8 +320,16 @@ app.post("/api/v1/mailboxes", async (c) => {
 		// action === "adopt": fall through.
 	}
 
-	// Keep existing owned short addresses usable, but reject new claims/adoptions.
-	if (localPart.length < MIN_MAILBOX_LOCAL_PART_LENGTH) {
+	// A released address goes only to the account that owned it. Without a
+	// release record, an address that already holds mail goes only to the account
+	// it is registered to.
+	const ownerStub = c.env.OWNER.get(c.env.OWNER.idFromName(owner));
+	const previousOwner = await releasedBy(c.env, email);
+	const theirs = previousOwner
+		? previousOwner === owner
+		: (await ownerStub.list(owner)).some((held) => held.email === email);
+	// Their own short addresses stay usable; new claims/adoptions need the minimum.
+	if (!theirs && localPart.length < MIN_MAILBOX_LOCAL_PART_LENGTH) {
 		return c.json({
 			code: "LOCALPART_TOO_SHORT",
 			error: `New mailbox names must have at least ${MIN_MAILBOX_LOCAL_PART_LENGTH} characters before @. Use a longer suffix within your namespace.`,
@@ -330,11 +338,8 @@ app.post("/api/v1/mailboxes", async (c) => {
 		}, 400);
 	}
 
-	// An address that already holds mail goes only to the account it is registered to.
-	const ownerStub = c.env.OWNER.get(c.env.OWNER.idFromName(owner));
-	const registered = (await ownerStub.list(owner)).some((held) => held.email === email);
-	if (!registered && (await mailboxStub(c.env, email).countEmails()) > 0) {
-		return c.json({ error: "This address already holds mail and is not registered to your account. Pick another address.", code: "MAILBOX_TAKEN" }, 409);
+	if (!theirs && (previousOwner || (await mailboxStub(c.env, email).countEmails()) > 0)) {
+		return c.json({ error: "This address was used before and is not registered to your account. Pick another address.", code: "MAILBOX_TAKEN" }, 409);
 	}
 
 	const adopting = existingSettings !== null;
@@ -365,7 +370,7 @@ app.post("/api/v1/mailboxes", async (c) => {
 	}
 
 	try {
-		if (!registered) await startAssistantOver(c.env, email);
+		if (!theirs) await startAssistantOver(c.env, email);
 		await c.env.BUCKET.put(key, JSON.stringify(finalSettings));
 		const stub = mailboxStub(c.env, email);
 		await stub.getFolders();
@@ -412,9 +417,12 @@ app.delete("/api/v1/mailboxes/:mailboxId", async (c: AppContext) => {
 	// residue, so each trial permanently burned a mailbox against the quota).
 	const mailboxId = mailboxOf(c.req.param("mailboxId")!);
 	const key = mailboxKey(mailboxId);
-	if (!(await c.env.BUCKET.head(key))) return c.json({ error: "Not found", code: "NOT_FOUND" }, 404);
+	const settings = await c.env.BUCKET.get(key);
+	if (!settings) return c.json({ error: "Not found", code: "NOT_FOUND" }, 404);
+	// The mailbox's owner, not the caller: an admin may release someone else's.
+	const { owner } = await settings.json<{ owner?: string }>();
+	if (owner) await recordRelease(c.env, mailboxId, owner); // first: a failure must not lose the owner
 	await c.env.BUCKET.delete(key); // TODO: also delete DO data and R2 attachment blobs
-	const owner = c.get("authOwner");
 	if (owner) {
 		const ownerStub = c.env.OWNER.get(c.env.OWNER.idFromName(owner));
 		// Mail and attachments stay in the mailbox Durable Object and in R2.
